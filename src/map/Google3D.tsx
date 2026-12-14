@@ -23,7 +23,7 @@ type Map3D = HTMLElement & {
   tilt: number;
   heading: number;
   flyCameraAround(options: {
-    camera: Camera;
+    camera: OrbitCamera;
     durationMillis: number;
     repeatCount: number;
   }): void | Promise<void>;
@@ -77,7 +77,7 @@ export function loadMaps3d(): Promise<Maps3DLib> {
 /** The starting shot: the whole block around the house. */
 const OVERVIEW = { tilt: 58, range: 420 };
 /** Fly around zooms in to this close, then circles the house. */
-const CLOSE = { tilt: 62, range: 140 };
+const CLOSE = { tilt: 62, range: 190 };
 const MIN_RANGE = 60;
 const MAX_RANGE = 900;
 
@@ -96,6 +96,7 @@ export type PhotoHandle = {
 
 type Target = { heading: number; tilt: number; range: number };
 type Camera = Target & { center: { lat: number; lng: number; altitude: number } };
+type OrbitCamera = Camera & { altitudeMode: "RELATIVE_TO_GROUND" };
 
 /**
  * Camera altitude is metres above sea level and the record has no elevation, so it comes
@@ -206,15 +207,29 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
     setOrbit(true);
     // Use Google's camera path so the selected property remains the fixed pivot.
     // One revolution takes 30 seconds and repeats until the visitor stops it.
-    void m.flyCameraAround({
-      camera: {
-        center: homeCenter(),
-        heading: m.heading,
-        tilt: CLOSE.tilt,
-        range: CLOSE.range,
-      },
-      durationMillis: 30_000,
-      repeatCount: Number.POSITIVE_INFINITY,
+    const orbitCamera: OrbitCamera = {
+      // The native animation defaults to ABSOLUTE altitude. Austin's ground is
+      // higher than the old hard-coded 200 m estimate, which sent the target
+      // under the terrain and produced an empty blue view. Zero metres relative
+      // to ground keeps the property itself at the orbit's center.
+      center: { lat, lng, altitude: 0 },
+      altitudeMode: "RELATIVE_TO_GROUND",
+      heading: m.heading,
+      tilt: CLOSE.tilt,
+      range: CLOSE.range,
+    };
+    void Promise.resolve(
+      m.flyCameraAround({
+        camera: orbitCamera,
+        durationMillis: 30_000,
+        // Effectively continuous, while staying finite for renderer versions
+        // that do not safely clone Number.POSITIVE_INFINITY.
+        repeatCount: 1_000,
+      }),
+    ).catch((error: unknown) => {
+      console.error("[Google 3D] orbit failed:", error);
+      setOrbit(false);
+      applyCamera(m, overviewCamera());
     });
   };
 
