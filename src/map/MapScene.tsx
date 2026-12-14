@@ -1,5 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
 import maplibregl, { type Map as MapInstance, type Marker } from "maplibre-gl";
+import type { FeatureCollection, Point } from "geojson";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { money, type PropertyPage } from "../data/property";
 import { escapeHtml, parcelForAddress, parcels } from "../data/parcels";
@@ -54,33 +55,76 @@ export function MapScene({ ref, page, mode, flat, showValues, onOrbitChange }: P
   const HOME = { center, zoom: 17.55, pitch: 57, bearing: 0 };
 
   const drawOverlays = (instance: MapInstance) => {
-    if (!subject || instance.getSource("parcels")) return;
-    instance.addSource("parcels", { type: "geojson", data: parcels });
-    instance.addLayer({
-      id: "parcel-lines",
-      type: "line",
-      source: "parcels",
-      minzoom: 16.4,
-      paint: {
-        "line-color": "#ffffff",
-        "line-opacity": ["interpolate", ["linear"], ["zoom"], 16.4, 0, 17.2, 0.32],
-        "line-width": 1,
-      },
-    });
-    instance.addLayer({
-      id: "parcel-subject-fill",
-      type: "fill",
-      source: "parcels",
-      filter: ["==", ["get", "propId"], subject.properties.propId],
-      paint: { "fill-color": "#dcf763", "fill-opacity": 0.12 },
-    });
-    instance.addLayer({
-      id: "parcel-subject-line",
-      type: "line",
-      source: "parcels",
-      filter: ["==", ["get", "propId"], subject.properties.propId],
-      paint: { "line-color": "#dcf763", "line-width": 2.5, "line-opacity": 0.95 },
-    });
+    if (subject && !instance.getSource("parcels")) {
+      instance.addSource("parcels", { type: "geojson", data: parcels });
+      instance.addLayer({
+        id: "parcel-lines",
+        type: "line",
+        source: "parcels",
+        minzoom: 16.4,
+        paint: {
+          "line-color": "#ffffff",
+          "line-opacity": ["interpolate", ["linear"], ["zoom"], 16.4, 0, 17.2, 0.28],
+          "line-width": 1,
+        },
+      });
+      instance.addLayer({
+        id: "parcel-subject-fill",
+        type: "fill",
+        source: "parcels",
+        filter: ["==", ["get", "propId"], subject.properties.propId],
+        paint: { "fill-color": "#dcf763", "fill-opacity": 0.24 },
+      });
+      // A broad dark casing keeps the selected lot readable over both imagery and roads.
+      instance.addLayer({
+        id: "parcel-subject-halo",
+        type: "line",
+        source: "parcels",
+        filter: ["==", ["get", "propId"], subject.properties.propId],
+        paint: { "line-color": "#0b1220", "line-width": 7, "line-opacity": 0.72 },
+      });
+      instance.addLayer({
+        id: "parcel-subject-line",
+        type: "line",
+        source: "parcels",
+        filter: ["==", ["get", "propId"], subject.properties.propId],
+        paint: { "line-color": "#dcf763", "line-width": 3.5, "line-opacity": 1 },
+      });
+    }
+
+    if (page.nearby.length > 0 && !instance.getSource("nearby-homes")) {
+      const nearby: FeatureCollection<Point, { listingId: number }> = {
+        type: "FeatureCollection",
+        features: page.nearby.map((home) => ({
+          type: "Feature",
+          properties: { listingId: home.listingId },
+          geometry: { type: "Point", coordinates: home.lonLat },
+        })),
+      };
+      instance.addSource("nearby-homes", { type: "geojson", data: nearby });
+      instance.addLayer({
+        id: "nearby-home-halos",
+        type: "circle",
+        source: "nearby-homes",
+        paint: {
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 15, 10, 19, 19],
+          "circle-color": "#45d6e8",
+          "circle-opacity": 0.16,
+          "circle-blur": 0.25,
+        },
+      });
+      instance.addLayer({
+        id: "nearby-home-dots",
+        type: "circle",
+        source: "nearby-homes",
+        paint: {
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 15, 4, 19, 7],
+          "circle-color": "#45d6e8",
+          "circle-stroke-color": "#0b1220",
+          "circle-stroke-width": 2,
+        },
+      });
+    }
   };
 
   const stopOrbit = () => {
@@ -166,11 +210,10 @@ export function MapScene({ ref, page, mode, flat, showValues, onOrbitChange }: P
     });
     instance.on("load", () => {
       ready.current = true;
-      instance.easeTo({ ...HOME, padding: panelPadding(), duration: 2600, easing: (t) => 1 - Math.pow(1 - t, 3) });
 
       chips.current = page.nearby.map((home) => {
         const element = document.createElement("div");
-        element.className = "chip";
+        element.className = "chip chip--nearby";
         const bedBath = [home.beds ? `${home.beds} bd` : null, home.baths ? `${home.baths} ba` : null]
           .filter(Boolean)
           .join(" · ");
@@ -213,6 +256,10 @@ export function MapScene({ ref, page, mode, flat, showValues, onOrbitChange }: P
       instance.on("dragstart", interrupt);
       instance.on("wheel", interrupt);
       instance.on("touchstart", interrupt);
+
+      // A property link lands directly on the chosen home and starts the close orbit.
+      // The parcel and markers are map layers, so they remain attached throughout it.
+      startOrbit();
     });
 
     const onResize = () => instance.setPadding(panelPadding());

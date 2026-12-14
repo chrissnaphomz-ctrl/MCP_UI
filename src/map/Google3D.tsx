@@ -145,6 +145,7 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
   const orbiting = useRef(false);
   const frame = useRef(0);
   const lastFrame = useRef(0);
+  const initialOrbitStarted = useRef(false);
 
   const setOrbit = (on: boolean) => {
     if (orbiting.current === on) return;
@@ -250,6 +251,13 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
 
   useImperativeHandle(ref, () => ({ flyAround, stop: hold, rotate, zoom, reset }));
 
+  const beginInitialOrbit = () => {
+    if (initialOrbitStarted.current) return;
+    initialOrbitStarted.current = true;
+    setReady(true);
+    flyAround();
+  };
+
   // Build the photoreal element once.
   useEffect(() => {
     let alive = true;
@@ -280,7 +288,7 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
             applyCamera(m, overviewCamera());
             return;
           }
-          if (alive) setReady(true);
+          if (alive) beginInitialOrbit();
         };
         m.addEventListener("gmp-steadychange", confirmInitialView);
 
@@ -322,6 +330,7 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
           const markerLib = (await window.google!.maps.importLibrary("marker")) as {
             PinElement: new (options: Record<string, unknown>) => HTMLElement;
           };
+          if (!alive || map3d.current !== m) return;
           const pin = new markerLib.PinElement({
             background: "#dcf763",
             borderColor: "#0b1220",
@@ -337,6 +346,27 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
           });
           marker.append(pin);
           m.append(marker);
+
+          // Nearby active listings use cyan, smaller pins so they are clearly
+          // discoverable without competing with the lime selected property.
+          for (const home of page.nearby) {
+            const [homeLng, homeLat] = home.lonLat;
+            const nearbyPin = new markerLib.PinElement({
+              background: "#45d6e8",
+              borderColor: "#0b1220",
+              glyphColor: "#0b1220",
+              scale: 0.9,
+            });
+            const nearbyMarker = new lib.Marker3DElement!({
+              title: `${home.address} — ${money(home.listPrice)}`,
+              position: { lat: homeLat, lng: homeLng, altitude: 0 },
+              altitudeMode: onMesh,
+              extruded: true,
+              sizePreserved: true,
+            });
+            nearbyMarker.append(nearbyPin);
+            m.append(nearbyMarker);
+          }
         }
 
         // Dragging or scrolling the view takes it back from the orbit and holds where the visitor put it.
@@ -348,7 +378,7 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
         setTimeout(() => {
           if (!alive || map3d.current !== m) return;
           if (!initialViewConfirmed) applyCamera(m, overviewCamera());
-          setReady(true);
+          beginInitialOrbit();
         }, 5000);
       })
       .catch((reason: unknown) => {

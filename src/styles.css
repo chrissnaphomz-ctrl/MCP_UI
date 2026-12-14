@@ -148,6 +148,7 @@ button {
   border-color: var(--lime);
   color: #0b1220;
   padding: 8px 12px 8px 10px;
+  box-shadow: 0 0 0 4px rgba(220, 247, 99, 0.2), 0 8px 24px rgba(0, 0, 0, 0.48);
 }
 
 .chip--subject .chip-price {
@@ -165,6 +166,25 @@ button {
 .chip--subject:hover {
   background: var(--lime);
   border-color: var(--lime-deep);
+}
+
+.chip--nearby {
+  border-color: rgba(69, 214, 232, 0.72);
+  box-shadow: 0 0 0 3px rgba(69, 214, 232, 0.11), 0 6px 18px rgba(0, 0, 0, 0.36);
+}
+
+.chip--nearby .chip-price {
+  color: #72e8f5;
+}
+
+.chip--nearby::after {
+  border-right-color: rgba(69, 214, 232, 0.72);
+  border-bottom-color: rgba(69, 214, 232, 0.72);
+}
+
+.chip--nearby:hover {
+  border-color: #72e8f5;
+  background: rgba(12, 39, 51, 0.96);
 }
 
 /* school pins ------------------------------------------------------- */
