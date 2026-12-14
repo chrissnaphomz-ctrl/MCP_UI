@@ -1,9 +1,9 @@
 import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
 import maplibregl, { type Map as MapInstance, type Marker } from "maplibre-gl";
-import type { FeatureCollection, Point } from "geojson";
+import type { Feature, FeatureCollection, Geometry, Point } from "geojson";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { money, type PropertyPage } from "../data/property";
-import { escapeHtml, parcelForAddress, parcels } from "../data/parcels";
+import { escapeHtml, parcelForAddress, parcelForProperty, type ParcelProps } from "../data/parcels";
 import { aerialStyle, ROAD_STYLE_URL } from "./style";
 
 export type MapHandle = {
@@ -51,43 +51,33 @@ export function MapScene({ ref, page, mode, flat, showValues, onOrbitChange }: P
   flatNow.current = flat;
 
   const center = page.lonLat ?? FALLBACK_CENTER;
-  const subject = parcelForAddress(page.address.line);
+  const subject = useRef<Feature<Geometry, ParcelProps> | null>(parcelForAddress(page.address.line));
   const HOME = { center, zoom: 17.55, pitch: 57, bearing: 0 };
 
   const drawOverlays = (instance: MapInstance) => {
-    if (subject && !instance.getSource("parcels")) {
-      instance.addSource("parcels", { type: "geojson", data: parcels });
-      instance.addLayer({
-        id: "parcel-lines",
-        type: "line",
-        source: "parcels",
-        minzoom: 16.4,
-        paint: {
-          "line-color": "#ffffff",
-          "line-opacity": ["interpolate", ["linear"], ["zoom"], 16.4, 0, 17.2, 0.28],
-          "line-width": 1,
-        },
+    const selectedParcel = subject.current;
+    if (selectedParcel && !instance.getSource("subject-parcel")) {
+      instance.addSource("subject-parcel", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [selectedParcel] },
       });
       instance.addLayer({
         id: "parcel-subject-fill",
         type: "fill",
-        source: "parcels",
-        filter: ["==", ["get", "propId"], subject.properties.propId],
+        source: "subject-parcel",
         paint: { "fill-color": "#dcf763", "fill-opacity": 0.24 },
       });
       // A broad dark casing keeps the selected lot readable over both imagery and roads.
       instance.addLayer({
         id: "parcel-subject-halo",
         type: "line",
-        source: "parcels",
-        filter: ["==", ["get", "propId"], subject.properties.propId],
+        source: "subject-parcel",
         paint: { "line-color": "#0b1220", "line-width": 7, "line-opacity": 0.72 },
       });
       instance.addLayer({
         id: "parcel-subject-line",
         type: "line",
-        source: "parcels",
-        filter: ["==", ["get", "propId"], subject.properties.propId],
+        source: "subject-parcel",
         paint: { "line-color": "#dcf763", "line-width": 3.5, "line-opacity": 1 },
       });
     }
@@ -189,6 +179,7 @@ export function MapScene({ ref, page, mode, flat, showValues, onOrbitChange }: P
   // Build the map once.
   useEffect(() => {
     if (!holder.current) return;
+    let alive = true;
     const instance = new maplibregl.Map({
       container: holder.current,
       style: aerialStyle(),
@@ -202,6 +193,11 @@ export function MapScene({ ref, page, mode, flat, showValues, onOrbitChange }: P
       attributionControl: { compact: true },
     });
     map.current = instance;
+    void parcelForProperty(page).then((feature) => {
+      if (!alive || !feature || map.current !== instance) return;
+      subject.current = feature;
+      if (instance.isStyleLoaded()) drawOverlays(instance);
+    });
     instance.setPadding(panelPadding());
     instance.on("style.load", () => drawOverlays(instance));
     instance.on("styledata", () => {
@@ -266,6 +262,7 @@ export function MapScene({ ref, page, mode, flat, showValues, onOrbitChange }: P
     window.addEventListener("resize", onResize);
 
     return () => {
+      alive = false;
       window.removeEventListener("resize", onResize);
       stopOrbit();
       instance.remove();

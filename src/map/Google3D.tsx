@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { money, type PropertyPage } from "../data/property";
-import { parcelForAddress } from "../data/parcels";
+import { parcelForProperty } from "../data/parcels";
 
 /**
  * Google photorealistic 3D, used as the map background. Loaded the same way the Snaphomz
@@ -22,6 +22,12 @@ type Map3D = HTMLElement & {
   range: number;
   tilt: number;
   heading: number;
+  flyCameraAround(options: {
+    camera: Camera;
+    durationMillis: number;
+    repeatCount: number;
+  }): void | Promise<void>;
+  stopCameraAnimation(): void;
 };
 
 declare global {
@@ -72,7 +78,6 @@ export function loadMaps3d(): Promise<Maps3DLib> {
 const OVERVIEW = { tilt: 58, range: 420 };
 /** Fly around zooms in to this close, then circles the house. */
 const CLOSE = { tilt: 62, range: 140 };
-const ORBIT_DEG_PER_SEC = 12;
 const MIN_RANGE = 60;
 const MAX_RANGE = 900;
 
@@ -144,7 +149,6 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
   const target = useRef<Target | null>(null);
   const orbiting = useRef(false);
   const frame = useRef(0);
-  const lastFrame = useRef(0);
   const initialOrbitStarted = useRef(false);
 
   const setOrbit = (on: boolean) => {
@@ -159,28 +163,18 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
     return { heading: m.heading, tilt: m.tilt, range: m.range };
   };
 
-  const tick = (now: number) => {
+  const tick = () => {
     const m = map3d.current;
     const t = target.current;
     if (!m || !t) {
       frame.current = 0;
       return;
     }
-    const dt = lastFrame.current ? (now - lastFrame.current) / 1000 : 0;
-    lastFrame.current = now;
-
-    if (orbiting.current) {
-      // Circling: the heading advances every frame, and the camera follows it exactly.
-      t.heading = norm(t.heading + ORBIT_DEG_PER_SEC * dt);
-      m.heading = t.heading;
-    } else {
-      m.heading = norm(m.heading + shortest(m.heading, t.heading) * 0.15);
-    }
+    m.heading = norm(m.heading + shortest(m.heading, t.heading) * 0.15);
     m.tilt += (t.tilt - m.tilt) * 0.08;
     m.range += (t.range - m.range) * 0.08;
 
     const arrived =
-      !orbiting.current &&
       Math.abs(shortest(m.heading, t.heading)) < 0.2 &&
       Math.abs(t.tilt - m.tilt) < 0.2 &&
       Math.abs(t.range - m.range) < 1;
@@ -197,7 +191,6 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
 
   const kick = () => {
     if (frame.current) return;
-    lastFrame.current = 0;
     frame.current = requestAnimationFrame(tick);
   };
 
@@ -207,24 +200,33 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
   const flyAround = () => {
     const m = map3d.current;
     if (!m) return;
-    // Re-anchor first. Otherwise a reload-time terrain adjustment or a previous
-    // drag makes the camera orbit that location instead of the subject parcel.
-    m.center = homeCenter();
-    const start = snapshot();
-    target.current = { heading: start.heading, tilt: CLOSE.tilt, range: CLOSE.range };
+    cancelAnimationFrame(frame.current);
+    frame.current = 0;
+    target.current = null;
     setOrbit(true);
-    kick();
+    // Use Google's camera path so the selected property remains the fixed pivot.
+    // One revolution takes 30 seconds and repeats until the visitor stops it.
+    void m.flyCameraAround({
+      camera: {
+        center: homeCenter(),
+        heading: m.heading,
+        tilt: CLOSE.tilt,
+        range: CLOSE.range,
+      },
+      durationMillis: 30_000,
+      repeatCount: Number.POSITIVE_INFINITY,
+    });
   };
 
   const hold = () => {
     setOrbit(false);
+    map3d.current?.stopCameraAnimation();
     // Hand control straight back to Google 3D. Keeping an easing target here
     // fights the native pointer/wheel gesture and pulls the camera back to the
     // position captured at pointerdown.
     target.current = null;
     cancelAnimationFrame(frame.current);
     frame.current = 0;
-    lastFrame.current = 0;
   };
 
   const rotate = (deg: number) => {
@@ -261,6 +263,7 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
   // Build the photoreal element once.
   useEffect(() => {
     let alive = true;
+    const parcel = parcelForProperty(page);
     loadMaps3d()
       .then(async (lib) => {
         if (!alive || !host.current) return;
@@ -301,7 +304,8 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
         // The subject's outline and price, drawn on the photoreal mesh.
         const AltitudeMode = lib.AltitudeMode ?? {};
         const onMesh = AltitudeMode.RELATIVE_TO_MESH ?? AltitudeMode.CLAMP_TO_GROUND;
-        const subject = parcelForAddress(page.address.line);
+        const subject = await parcel;
+        if (!alive || map3d.current !== m) return;
         if (lib.Polyline3DElement && subject) {
           const Line = lib.Polyline3DElement;
           for (const feature of [subject]) {
