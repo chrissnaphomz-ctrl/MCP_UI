@@ -81,6 +81,8 @@ export function loadMaps3d(): Promise<Maps3DLib> {
 
 /** The starting shot: the whole block around the house. */
 const OVERVIEW = { tilt: 58, range: 420 };
+/** Opening shot: close enough to identify the selected home without orbiting yet. */
+const OPENING = { tilt: 58, range: 225 };
 /** Fly around zooms in to this close, then circles the house. */
 const CLOSE = { tilt: 62, range: 190 };
 const MIN_RANGE = 60;
@@ -147,6 +149,12 @@ export function Google3D({ ref, page, navigationRoute, onOrbitChange, onError }:
     tilt: OVERVIEW.tilt,
     range: OVERVIEW.range,
   });
+  const openingCamera = (): Camera => ({
+    center: homeCenter(),
+    heading: 0,
+    tilt: OPENING.tilt,
+    range: OPENING.range,
+  });
   const map3d = useRef<Map3D | null>(null);
   const maps3dLib = useRef<Maps3DLib | null>(null);
   const routeElements = useRef<HTMLElement[]>([]);
@@ -160,7 +168,7 @@ export function Google3D({ ref, page, navigationRoute, onOrbitChange, onError }:
   const target = useRef<Target | null>(null);
   const orbiting = useRef(false);
   const frame = useRef(0);
-  const initialOrbitStarted = useRef(false);
+  const initialViewReady = useRef(false);
 
   const setOrbit = (on: boolean) => {
     if (orbiting.current === on) return;
@@ -314,12 +322,10 @@ export function Google3D({ ref, page, navigationRoute, onOrbitChange, onError }:
 
   useImperativeHandle(ref, () => ({ flyAround, stop: hold, rotate, zoom, reset }));
 
-  const beginInitialOrbit = () => {
-    if (initialOrbitStarted.current) return;
-    initialOrbitStarted.current = true;
+  const finishInitialView = () => {
+    if (initialViewReady.current) return;
+    initialViewReady.current = true;
     setReady(true);
-    if (routeNow.current) return;
-    flyAround();
   };
 
   // Build the photoreal element once.
@@ -330,7 +336,7 @@ export function Google3D({ ref, page, navigationRoute, onOrbitChange, onError }:
     loadMaps3d()
       .then(async (lib) => {
         if (!alive || !host.current) return;
-        const initialCamera = overviewCamera();
+        const initialCamera = openingCamera();
         const m = new lib.Map3DElement({
           ...initialCamera,
           mode: lib.MapMode.HYBRID,
@@ -352,17 +358,17 @@ export function Google3D({ ref, page, navigationRoute, onOrbitChange, onError }:
           if (!(event as Event & { isSteady?: boolean }).isSteady) return;
           if (!initialViewConfirmed) {
             initialViewConfirmed = true;
-            applyCamera(m, overviewCamera());
+            applyCamera(m, openingCamera());
             return;
           }
-          if (alive) beginInitialOrbit();
+          if (alive) finishInitialView();
         };
         m.addEventListener("gmp-steadychange", confirmInitialView);
 
         // Also apply after insertion. This covers renderer versions that alter
         // the terrain-relative center between construction and connection.
         requestAnimationFrame(() => {
-          if (alive && map3d.current === m) applyCamera(m, overviewCamera());
+          if (alive && map3d.current === m) applyCamera(m, openingCamera());
         });
 
         // The subject's outline and price, drawn on the photoreal mesh.
@@ -407,11 +413,11 @@ export function Google3D({ ref, page, navigationRoute, onOrbitChange, onError }:
             background: "#dcf763",
             borderColor: "#0b1220",
             glyphColor: "#0b1220",
-            scale: 1.4,
+            scale: 1.7,
           });
           const marker = new lib.Marker3DElement({
             title: `${page.address.line ?? "This home"} — ${money(page.askingPrice)}`,
-            position: { lat, lng, altitude: 0 },
+            position: { lat, lng, altitude: 4 },
             altitudeMode: onMesh,
             extruded: true,
             sizePreserved: true,
@@ -451,8 +457,8 @@ export function Google3D({ ref, page, navigationRoute, onOrbitChange, onError }:
         // deterministic view rather than exposing the renderer's transient one.
         setTimeout(() => {
           if (!alive || map3d.current !== m) return;
-          if (!initialViewConfirmed) applyCamera(m, overviewCamera());
-          beginInitialOrbit();
+          if (!initialViewConfirmed) applyCamera(m, openingCamera());
+          finishInitialView();
         }, 5000);
       })
       .catch((reason: unknown) => {

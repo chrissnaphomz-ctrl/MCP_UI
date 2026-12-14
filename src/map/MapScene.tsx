@@ -340,9 +340,16 @@ export function MapScene({ ref, page, mode, flat, showValues, navigationRoute, o
       const initialRoute = navigationNow.current;
       if (initialRoute) fitNavigationRoute(instance, initialRoute);
       else {
-        // A property link lands directly on the chosen home and starts the close orbit.
-        // The parcel and markers are map layers, so they remain attached throughout it.
-        startOrbit();
+        // Open directly on the chosen home. Orbiting remains an explicit action,
+        // so the selected marker is easy to identify before the camera moves.
+        instance.easeTo({
+          center: HOME.center,
+          zoom: ORBIT_ZOOM,
+          pitch: ORBIT_PITCH,
+          bearing: HOME.bearing,
+          padding: panelPadding(),
+          duration: ZOOM_IN_MS,
+        });
       }
     });
 
