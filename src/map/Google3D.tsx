@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { money, type PropertyPage } from "../data/property";
-import { parcelForProperty } from "../data/parcels";
+import { parcelForProperty, parcelsForNearbyProperties } from "../data/parcels";
 
 /**
  * Google photorealistic 3D, used as the map background. Loaded the same way the Snaphomz
@@ -279,6 +279,7 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
   useEffect(() => {
     let alive = true;
     const parcel = parcelForProperty(page);
+    const nearbyParcelBoundaries = parcelsForNearbyProperties(page);
     loadMaps3d()
       .then(async (lib) => {
         if (!alive || !host.current) return;
@@ -319,11 +320,15 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
         // The subject's outline and price, drawn on the photoreal mesh.
         const AltitudeMode = lib.AltitudeMode ?? {};
         const onMesh = AltitudeMode.RELATIVE_TO_MESH ?? AltitudeMode.CLAMP_TO_GROUND;
-        const subject = await parcel;
+        const [subject, nearbyParcels] = await Promise.all([parcel, nearbyParcelBoundaries]);
         if (!alive || map3d.current !== m) return;
-        if (lib.Polyline3DElement && subject) {
+        if (lib.Polyline3DElement) {
           const Line = lib.Polyline3DElement;
-          for (const feature of [subject]) {
+          const outlines = [
+            ...(subject ? [{ feature: subject, color: "#dcf763", width: 6 }] : []),
+            ...nearbyParcels.map((feature) => ({ feature, color: "#45d6e8", width: 4 })),
+          ];
+          for (const { feature, color, width } of outlines) {
             // Polygon: coordinates = [ring, ...]; MultiPolygon: coordinates = [[ring, ...], ...].
             const geometry = feature.geometry as { type: string; coordinates: number[][][] | number[][][][] };
             const coords = geometry.coordinates;
@@ -333,8 +338,8 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
                 m.append(
                   new Line({
                     path: ring.map(([lng2, lat2]) => ({ lat: lat2, lng: lng2, altitude: 1.5 })),
-                    strokeColor: "#dcf763",
-                    strokeWidth: 6,
+                    strokeColor: color,
+                    strokeWidth: width,
                     outerColor: "#00000090",
                     outerWidth: 0.35,
                     altitudeMode: onMesh,

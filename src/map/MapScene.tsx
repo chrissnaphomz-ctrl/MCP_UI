@@ -3,7 +3,13 @@ import maplibregl, { type Map as MapInstance, type Marker } from "maplibre-gl";
 import type { Feature, FeatureCollection, Geometry, Point } from "geojson";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { money, type PropertyPage } from "../data/property";
-import { escapeHtml, parcelForAddress, parcelForProperty, type ParcelProps } from "../data/parcels";
+import {
+  escapeHtml,
+  parcelForAddress,
+  parcelForProperty,
+  parcelsForNearbyProperties,
+  type ParcelProps,
+} from "../data/parcels";
 import { aerialStyle, ROAD_STYLE_URL } from "./style";
 
 export type MapHandle = {
@@ -52,6 +58,7 @@ export function MapScene({ ref, page, mode, flat, showValues, onOrbitChange }: P
 
   const center = page.lonLat ?? FALLBACK_CENTER;
   const subject = useRef<Feature<Geometry, ParcelProps> | null>(parcelForAddress(page.address.line));
+  const nearbyParcels = useRef<Array<Feature<Geometry, ParcelProps>>>([]);
   const HOME = { center, zoom: 17.55, pitch: 57, bearing: 0 };
 
   const drawOverlays = (instance: MapInstance) => {
@@ -79,6 +86,31 @@ export function MapScene({ ref, page, mode, flat, showValues, onOrbitChange }: P
         type: "line",
         source: "subject-parcel",
         paint: { "line-color": "#dcf763", "line-width": 3.5, "line-opacity": 1 },
+      });
+    }
+
+    if (nearbyParcels.current.length > 0 && !instance.getSource("nearby-parcels")) {
+      instance.addSource("nearby-parcels", {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: nearbyParcels.current },
+      });
+      instance.addLayer({
+        id: "nearby-parcel-fill",
+        type: "fill",
+        source: "nearby-parcels",
+        paint: { "fill-color": "#45d6e8", "fill-opacity": 0.15 },
+      });
+      instance.addLayer({
+        id: "nearby-parcel-halo",
+        type: "line",
+        source: "nearby-parcels",
+        paint: { "line-color": "#0b1220", "line-width": 5, "line-opacity": 0.65 },
+      });
+      instance.addLayer({
+        id: "nearby-parcel-line",
+        type: "line",
+        source: "nearby-parcels",
+        paint: { "line-color": "#45d6e8", "line-width": 2.75, "line-opacity": 1 },
       });
     }
 
@@ -196,6 +228,11 @@ export function MapScene({ ref, page, mode, flat, showValues, onOrbitChange }: P
     void parcelForProperty(page).then((feature) => {
       if (!alive || !feature || map.current !== instance) return;
       subject.current = feature;
+      if (instance.isStyleLoaded()) drawOverlays(instance);
+    });
+    void parcelsForNearbyProperties(page).then((features) => {
+      if (!alive || map.current !== instance) return;
+      nearbyParcels.current = features;
       if (instance.isStyleLoaded()) drawOverlays(instance);
     });
     instance.setPadding(panelPadding());
