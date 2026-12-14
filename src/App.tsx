@@ -4,6 +4,8 @@ import { Google3D, google3dAvailable, type PhotoHandle } from "./map/Google3D";
 import { ListingPanel } from "./components/ListingPanel";
 import { StreetView } from "./panorama/StreetView";
 import { fullAddress, loadPropertyPage, PageError, type PropertyPage } from "./data/property";
+import { NavigationSearch } from "./navigation/NavigationSearch";
+import type { NavigationRoute } from "./navigation/service";
 
 type Camera = {
   flyAround(): void;
@@ -96,6 +98,7 @@ function PropertyView({ page }: { page: PropertyPage }) {
   // With a Google key the photoreal view is the default; without one, the aerial map.
   const [photoreal, setPhotoreal] = useState(google3dAvailable);
   const [google3dError, setGoogle3dError] = useState("");
+  const [navigationRoute, setNavigationRoute] = useState<NavigationRoute | null>(null);
   const usePhoto = photoreal && google3dAvailable && !google3dError;
 
   const camera = (): Camera =>
@@ -123,7 +126,13 @@ function PropertyView({ page }: { page: PropertyPage }) {
   return (
     <div className="app">
       {usePhoto ? (
-        <Google3D ref={photo} page={page} onOrbitChange={setOrbiting} onError={setGoogle3dError} />
+        <Google3D
+          ref={photo}
+          page={page}
+          navigationRoute={navigationRoute}
+          onOrbitChange={setOrbiting}
+          onError={setGoogle3dError}
+        />
       ) : (
         <MapScene
           ref={map}
@@ -131,6 +140,7 @@ function PropertyView({ page }: { page: PropertyPage }) {
           mode={mode}
           flat={flat}
           showValues={showValues}
+          navigationRoute={navigationRoute}
           onOrbitChange={setOrbiting}
         />
       )}
@@ -147,6 +157,15 @@ function PropertyView({ page }: { page: PropertyPage }) {
           <input value={fullAddress(page)} readOnly aria-label="Current address" />
           <button aria-label="Clear address" onClick={() => { window.location.href = window.location.pathname; }}>×</button>
         </label>
+        <NavigationSearch
+          origin={page.lonLat}
+          onRouteChange={(route) => {
+            setNavigationRoute(route);
+            if (!route) return;
+            camera().stop();
+            setPanoOpen(false);
+          }}
+        />
         <div className="topbar-right">
           <button className="ghost">Chat</button>
           <button className="avatar" aria-label="Account">N</button>

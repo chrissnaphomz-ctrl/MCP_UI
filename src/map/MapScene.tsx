@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
-import maplibregl, { type Map as MapInstance, type Marker } from "maplibre-gl";
+import maplibregl, { type GeoJSONSource, type Map as MapInstance, type Marker } from "maplibre-gl";
 import type { Feature, FeatureCollection, Geometry, Point } from "geojson";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { money, type PropertyPage } from "../data/property";
@@ -11,6 +11,7 @@ import {
   type ParcelProps,
 } from "../data/parcels";
 import { aerialStyle, ROAD_STYLE_URL } from "./style";
+import type { NavigationRoute } from "../navigation/service";
 
 export type MapHandle = {
   flyAround(): void;
@@ -27,6 +28,7 @@ type Props = {
   mode: "aerial" | "road";
   flat: boolean;
   showValues: boolean;
+  navigationRoute: NavigationRoute | null;
   onOrbitChange(active: boolean): void;
 };
 
@@ -45,7 +47,15 @@ function panelPadding(): { left: number; right: number; top: number; bottom: num
     : { left: 8, right: 8, top: 76, bottom: Math.round(window.innerHeight * 0.52) };
 }
 
-export function MapScene({ ref, page, mode, flat, showValues, onOrbitChange }: Props) {
+function fitNavigationRoute(instance: MapInstance, route: NavigationRoute) {
+  const first = route.path[0];
+  if (!first) return;
+  const bounds = new maplibregl.LngLatBounds(first, first);
+  for (const point of route.path) bounds.extend(point);
+  instance.fitBounds(bounds, { padding: panelPadding(), maxZoom: 16.5, duration: 1200 });
+}
+
+export function MapScene({ ref, page, mode, flat, showValues, navigationRoute, onOrbitChange }: Props) {
   const holder = useRef<HTMLDivElement>(null);
   const map = useRef<MapInstance | null>(null);
   const chips = useRef<Marker[]>([]);
@@ -55,6 +65,8 @@ export function MapScene({ ref, page, mode, flat, showValues, onOrbitChange }: P
   const ready = useRef(false);
   const flatNow = useRef(flat);
   flatNow.current = flat;
+  const navigationNow = useRef(navigationRoute);
+  navigationNow.current = navigationRoute;
 
   const center = page.lonLat ?? FALLBACK_CENTER;
   const subject = useRef<Feature<Geometry, ParcelProps> | null>(parcelForAddress(page.address.line));
@@ -147,6 +159,41 @@ export function MapScene({ ref, page, mode, flat, showValues, onOrbitChange }: P
         },
       });
     }
+
+    const route = navigationNow.current;
+    if (route && !instance.getSource("navigation-route")) {
+      instance.addSource("navigation-route", {
+        type: "geojson",
+        data: {
+          type: "FeatureCollection",
+          features: [
+            { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: route.path } },
+            { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: route.destination.lonLat } },
+          ],
+        },
+      });
+      instance.addLayer({
+        id: "navigation-route-halo",
+        type: "line",
+        source: "navigation-route",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#071426", "line-width": 10, "line-opacity": 0.8 },
+      });
+      instance.addLayer({
+        id: "navigation-route-line",
+        type: "line",
+        source: "navigation-route",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#3b82f6", "line-width": 6, "line-opacity": 1 },
+      });
+      instance.addLayer({
+        id: "navigation-destination",
+        type: "circle",
+        source: "navigation-route",
+        filter: ["==", ["geometry-type"], "Point"],
+        paint: { "circle-radius": 7, "circle-color": "#3b82f6", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 },
+      });
+    }
   };
 
   const stopOrbit = () => {
@@ -214,7 +261,7 @@ export function MapScene({ ref, page, mode, flat, showValues, onOrbitChange }: P
     let alive = true;
     const instance = new maplibregl.Map({
       container: holder.current,
-      style: aerialStyle(),
+      style: mode === "road" ? ROAD_STYLE_URL : aerialStyle(),
       center: HOME.center,
       zoom: 16.3,
       pitch: HOME.pitch,
@@ -290,9 +337,13 @@ export function MapScene({ ref, page, mode, flat, showValues, onOrbitChange }: P
       instance.on("wheel", interrupt);
       instance.on("touchstart", interrupt);
 
-      // A property link lands directly on the chosen home and starts the close orbit.
-      // The parcel and markers are map layers, so they remain attached throughout it.
-      startOrbit();
+      const initialRoute = navigationNow.current;
+      if (initialRoute) fitNavigationRoute(instance, initialRoute);
+      else {
+        // A property link lands directly on the chosen home and starts the close orbit.
+        // The parcel and markers are map layers, so they remain attached throughout it.
+        startOrbit();
+      }
     });
 
     const onResize = () => instance.setPadding(panelPadding());
@@ -327,6 +378,30 @@ export function MapScene({ ref, page, mode, flat, showValues, onOrbitChange }: P
   useEffect(() => {
     for (const marker of chips.current) marker.getElement().style.display = showValues ? "" : "none";
   }, [showValues]);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (!instance || !ready.current) return;
+    const route = navigationRoute;
+    const source = instance.getSource("navigation-route") as GeoJSONSource | undefined;
+    if (!route) {
+      source?.setData({ type: "FeatureCollection", features: [] });
+      return;
+    }
+    stopOrbit();
+    if (!source) drawOverlays(instance);
+    else {
+      source.setData({
+        type: "FeatureCollection",
+        features: [
+          { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: route.path } },
+          { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: route.destination.lonLat } },
+        ],
+      });
+    }
+    fitNavigationRoute(instance, route);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigationRoute]);
 
   return <div className="map" ref={holder} />;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { money, type PropertyPage } from "../data/property";
 import { parcelForProperty, parcelsForNearbyProperties } from "../data/parcels";
+import type { NavigationRoute } from "../navigation/service";
 
 /**
  * Google photorealistic 3D, used as the map background. Loaded the same way the Snaphomz
@@ -26,6 +27,10 @@ type Map3D = HTMLElement & {
     camera: OrbitCamera;
     durationMillis: number;
     repeatCount: number;
+  }): void | Promise<void>;
+  flyCameraTo(options: {
+    endCamera: OrbitCamera;
+    durationMillis: number;
   }): void | Promise<void>;
   stopCameraAnimation(): void;
 };
@@ -126,12 +131,13 @@ const clamp = (value: number, low: number, high: number) => Math.min(high, Math.
 type Props = {
   ref?: Ref<PhotoHandle>;
   page: PropertyPage;
+  navigationRoute: NavigationRoute | null;
   onOrbitChange(active: boolean): void;
   onError(message: string): void;
 };
 
 /** Full-bleed photoreal background. The listing panel and controls sit above it. */
-export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
+export function Google3D({ ref, page, navigationRoute, onOrbitChange, onError }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [lng, lat] = page.lonLat ?? FALLBACK_CENTER;
   const homeCenter = () => ({ lat, lng, altitude: GROUND_ELEVATION });
@@ -142,6 +148,10 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
     range: OVERVIEW.range,
   });
   const map3d = useRef<Map3D | null>(null);
+  const maps3dLib = useRef<Maps3DLib | null>(null);
+  const routeElements = useRef<HTMLElement[]>([]);
+  const routeNow = useRef(navigationRoute);
+  routeNow.current = navigationRoute;
   const [ready, setReady] = useState(false);
   const callbacks = useRef({ onOrbitChange, onError });
   callbacks.current = { onOrbitChange, onError };
@@ -266,12 +276,49 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
     kick();
   };
 
+  const drawNavigationRoute = (route: NavigationRoute | null) => {
+    for (const element of routeElements.current) element.remove();
+    routeElements.current = [];
+    const m = map3d.current;
+    const lib = maps3dLib.current;
+    if (!route || !m || !lib?.Polyline3DElement || route.path.length < 2) return;
+
+    hold();
+    const AltitudeMode = lib.AltitudeMode ?? {};
+    const onGround = AltitudeMode.RELATIVE_TO_GROUND ?? "RELATIVE_TO_GROUND";
+    const routeLine = new lib.Polyline3DElement({
+      path: route.path.map(([routeLng, routeLat]) => ({ lat: routeLat, lng: routeLng, altitude: 2.5 })),
+      strokeColor: "#3b82f6",
+      strokeWidth: 10,
+      outerColor: "#071426cc",
+      outerWidth: 0.45,
+      altitudeMode: onGround,
+      drawsOccludedSegments: true,
+    });
+    m.append(routeLine);
+    routeElements.current = [routeLine];
+
+    const middle = route.path[Math.floor(route.path.length / 2)] ?? route.destination.lonLat;
+    const routeRange = Math.max(450, Math.min(6_000, route.distanceMiles * 1_609.344 * 0.68));
+    void Promise.resolve(m.flyCameraTo({
+      endCamera: {
+        center: { lat: middle[1], lng: middle[0], altitude: 0 },
+        altitudeMode: "RELATIVE_TO_GROUND",
+        heading: m.heading,
+        tilt: 52,
+        range: routeRange,
+      },
+      durationMillis: 1_200,
+    })).catch((error: unknown) => console.error("[Google 3D] route framing failed:", error));
+  };
+
   useImperativeHandle(ref, () => ({ flyAround, stop: hold, rotate, zoom, reset }));
 
   const beginInitialOrbit = () => {
     if (initialOrbitStarted.current) return;
     initialOrbitStarted.current = true;
     setReady(true);
+    if (routeNow.current) return;
     flyAround();
   };
 
@@ -296,6 +343,7 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
         m.style.height = "100%";
         host.current.append(m);
         map3d.current = m;
+        maps3dLib.current = lib;
 
         // Listen before importing/creating overlays. On a warm cache the map can
         // become steady while the marker library is still loading.
@@ -393,6 +441,8 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
           }
         }
 
+        drawNavigationRoute(routeNow.current);
+
         // Dragging or scrolling the view takes it back from the orbit and holds where the visitor put it.
         m.addEventListener("pointerdown", hold);
         m.addEventListener("wheel", hold, { passive: true });
@@ -417,11 +467,19 @@ export function Google3D({ ref, page, onOrbitChange, onError }: Props) {
       frame.current = 0;
       target.current = null;
       orbiting.current = false;
+      for (const element of routeElements.current) element.remove();
+      routeElements.current = [];
+      maps3dLib.current = null;
       map3d.current?.remove();
       map3d.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    drawNavigationRoute(navigationRoute);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigationRoute]);
 
   return (
     <div className="g3d-bg" aria-label="Photorealistic 3D view">
